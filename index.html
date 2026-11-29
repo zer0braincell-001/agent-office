@@ -255,7 +255,7 @@ button.card:hover{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
 .jdlg .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12.5px}
 .jdlg .kv span:nth-child(odd){color:var(--muted)}.jdlg .kv span{overflow-wrap:anywhere}
 .jdlg pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:34vh;overflow:auto;margin:0;background:var(--chip);border-radius:10px;padding:10px;font-family:var(--f-mono);font-size:11.5px}
-.jdlg .galat{color:var(--bad);font-size:12.5px}
+.jdlg .galat{color:var(--bad);font-size:12.5px}.jdlg .peringatan{color:var(--warn);font-size:12.5px;font-weight:600}
 .jdlg .kotor{font-family:var(--f-mono);font-size:11.5px;max-height:24vh;overflow:auto;background:var(--chip);border-radius:10px;padding:8px}
 .jdlg .diffpenuh{font-family:var(--f-mono);font-size:11px;line-height:1.45;max-height:62vh;overflow:auto;background:var(--chip);border-radius:10px;padding:6px 0}
 .jdlg .diffpenuh div{white-space:pre-wrap;overflow-wrap:anywhere;padding:0 8px}
@@ -1169,9 +1169,12 @@ function bukaJalankan(r,t,blok){
   api('proyek/'+encodeURIComponent(r.p.slug)+'/jalankan-cek',{t,blok}).then(j=>{
     if(!$('jdlg'))return;box.replaceChildren(el_('h2','','Jalankan prompt ini?'));
     const kv=el_('div','kv');const tambah=(k,v)=>kv.append(el_('span','',k),el_('span','',v));
-    tambah('Repo',j.repo);tambah('Branch asal',j.asal+' @ '+j.base);tambah('Branch baru',j.branch);tambah('Worktree',j.wt);
+    tambah('Repo',j.repo);tambah('Branch asal',j.asal+' @ '+j.base);
+    tambah('Upstream',j.upstream?j.upstream+' · tidak tertinggal (baru di-fetch)'+(j.didepan?' · '+j.didepan+' commit lokal belum di-push':''):'tidak dicek');
+    tambah('Branch baru',j.branch);tambah('Worktree',j.wt);
     tambah('Agen',j.model+' · Read/Edit/Write/Glob/Grep, tanpa Bash · maks 25 langkah');tambah('Batas biaya run',j.batas?usdChat(j.batas):'tanpa batas');
-    box.append(kv,el_('div','small','Prompt yang dikerjakan:'),el_('pre','',j.prompt),
+    box.append(kv);if(j.peringatan)box.append(el_('div','peringatan','⚠ '+j.peringatan));
+    box.append(el_('div','small','Prompt yang dikerjakan:'),el_('pre','',j.prompt),
       el_('div','small','Folder kerja kamu tidak disentuh. Hasil di-commit di branch baru (tanpa push); merge ke '+j.asal+' hanya fast-forward dan perlu ACC lagi.'));
     const row=el_('div','row');const tutup=el_('button','btn ghost sm','Batal');tutup.type='button';tutup.setAttribute('data-close','');
     if(!j.bersih){box.append(el_('div','galat',j.pesanKotor),el_('div','kotor',j.kotor.join('\n')));row.append(tutup);box.append(row);return;}

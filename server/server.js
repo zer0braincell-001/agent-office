@@ -1116,7 +1116,7 @@ function git(args, opsi = {}) {
     const keluar = [], salah = []; let n = 0, beres = false; const max = opsi.max || 4 * 1024 * 1024;
     const selesai = (v) => { if (!beres) { beres = true; resolve(v); } };
     let ch;
-    try { ch = spawn('git', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0' }) }); }
+    try { ch = spawn('git', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }) }); }
     catch (e) { return selesai({ code: -1, out: '', err: e.message }); }
     const tm = setTimeout(() => { bunuh(ch); selesai({ code: -1, out: Buffer.concat(keluar).toString('utf8'), err: 'git timeout' }); }, opsi.timeout || 30000);
     ch.stdout.on('data', (d) => { if (n < max) { keluar.push(d); n += d.length; } });
@@ -1143,6 +1143,29 @@ async function infoRepo(slug) {
   const st = await git(['-C', repo, 'status', '--porcelain', '--untracked-files=all']);
   if (st.code !== 0) return { kode: 500, error: 'git status gagal: ' + pesanGit(st) };
   return { kode: 200, d, repo, asal: br.out.trim(), base: head.out.trim(), kotor: st.out.split(/\r?\n/).filter(Boolean).slice(0, 200) };
+}
+// Kesejajaran branch asal dengan upstream: fetch (hanya memperbarui remote-tracking ref), lalu hitung ahead/behind.
+// Tidak pernah pull/merge/rebase/checkout. Tertinggal atau fetch gagal -> 409; tanpa upstream -> lolos + peringatan.
+async function cekUpstream(repo, asal) {
+  const rm = await git(['-C', repo, 'config', '--get', 'branch.' + asal + '.remote']);
+  const remote = rm.code === 0 ? rm.out.trim() : '';
+  if (!remote) return { kode: 200, upstream: null, peringatan: 'Branch ' + asal + ' tanpa upstream: kesejajaran dengan GitHub tidak dicek.' };
+  if (remote.startsWith('-')) return { kode: 409, error: 'Nama remote branch ' + asal + ' tidak valid: ' + remote };
+  if (remote !== '.') { // '.' = upstream branch lokal, tidak ada yang perlu di-fetch
+    const f = await git(['-C', repo, 'fetch', '--prune', remote], { timeout: 30000 });
+    const bar = (f.err || f.out || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean), inti = bar.filter(s => /^(fatal|error):/i.test(s));
+    const ringkas = ((inti.length ? inti : bar).slice(0, 2).join(' ').slice(0, 300) || 'kode ' + f.code).replace(/[.\s]+$/, '');
+    if (f.code !== 0) return { kode: 409, error: 'fetch ke ' + remote + ' gagal: ' + ringkas + '. Jalankan ditolak karena kesejajaran dengan upstream tidak bisa dipastikan; cek koneksi/kredensial lalu coba lagi.' };
+  }
+  const up = await git(['-C', repo, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', asal + '@{u}']);
+  if (up.code !== 0) return { kode: 200, upstream: null, peringatan: 'Upstream branch ' + asal + ' (remote ' + remote + ') tidak ditemukan, mungkin sudah dihapus di remote: kesejajaran tidak dicek.' };
+  const upstream = up.out.trim();
+  const n = await git(['-C', repo, 'rev-list', '--left-right', '--count', asal + '...' + asal + '@{u}']);
+  const m = /^(\d+)\s+(\d+)/.exec(n.out.trim());
+  if (n.code !== 0 || !m) return { kode: 500, error: 'Gagal menghitung selisih ' + asal + ' dengan ' + upstream + ': ' + pesanGit(n) };
+  const didepan = +m[1], tertinggal = +m[2];
+  if (tertinggal > 0) { const h = { kode: 409, error: 'Branch ' + asal + ' tertinggal ' + tertinggal + ' commit dari ' + upstream + (didepan ? ' (dan ' + didepan + ' commit lokal belum di-push)' : '') + '; pull/gabungkan dulu di folder repo, lalu Jalankan lagi.', upstream, tertinggal }; if (didepan) h.didepan = didepan; return h; }
+  return { kode: 200, upstream, didepan };
 }
 const pesanKotor = (k) => 'Working tree repo tidak bersih (' + k.length + ' file). Commit/stash dulu, lalu Jalankan lagi. Agen bekerja dari commit terakhir; perubahan yang belum di-commit tidak terlihat olehnya dan bakal konflik.';
 const pathJalan = (slug) => path.join(DIR_JALAN, slug + '.json');
@@ -1187,9 +1210,11 @@ async function cekJalankan(slug, t, blok) {
   const e = terlaluPanjang(prompt, 'brief', 'Prompt'); if (e) return { kode: 400, error: e };
   const a = runAktif(slug); if (a) return { kode: 409, error: 'Masih ada run di ruang ini (' + a.branch + ', ' + a.status + '). Satu Jalankan per proyek pada satu waktu.' };
   const i = await infoRepo(slug); if (i.kode !== 200) return i;
+  const u = await cekUpstream(i.repo, i.asal); if (u.kode !== 200) return u;
   let id; do { id = crypto.randomBytes(3).toString('hex'); } while (bacaRun(slug).some(r => r.id === id));
   return { kode: 200, id, repo: i.repo, asal: i.asal, base: i.base.slice(0, 7), branch: 'agen/' + slug + '-' + id, wt: path.join(folderWorktree(), slug + '-' + id),
-    prompt, batas: batasJalankan(), model: CFG.model.staf, kotor: i.kotor, bersih: !i.kotor.length, pesanKotor: i.kotor.length ? pesanKotor(i.kotor) : null };
+    prompt, batas: batasJalankan(), model: CFG.model.staf, kotor: i.kotor, bersih: !i.kotor.length, pesanKotor: i.kotor.length ? pesanKotor(i.kotor) : null,
+    upstream: u.upstream, didepan: u.didepan || 0, peringatan: u.peringatan || null };
 }
 async function buatJalankan(slug, t, blok, id, siapa) {
   if (!/^[a-f0-9]{6}$/.test(id)) return { kode: 400, error: 'id run tidak valid' };
